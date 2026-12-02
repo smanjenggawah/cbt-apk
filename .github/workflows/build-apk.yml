@@ -10,37 +10,424 @@ jobs:
     runs-on: ubuntu-latest
 
     steps:
-      - name: Checkout Kode
-        uses: actions/checkout@v4
-
       - name: Siapkan JDK 17
         uses: actions/setup-java@v4
         with:
           distribution: 'temurin'
           java-version: '17'
 
-      - name: Unduh & Konversi Logo SMAN Jenggawah (PNG)
+      - name: Buat Proyek Android Bersih Otomatis
         run: |
-          mkdir -p app/src/main/res/mipmap-xxxhdpi app/src/main/res/mipmap-xxhdpi app/src/main/res/mipmap-xhdpi app/src/main/res/mipmap-hdpi app/src/main/res/mipmap-mdpi
-          curl -L -f "https://smanjenggawah.github.io/cbt/icon.png" -o /tmp/icon_raw || curl -L -f "https://lh3.googleusercontent.com/d/11A7lZIc1X8TANSC4l8vfTpWABga3jeMW" -o /tmp/icon_raw
+          rm -rf cbt_android
+          mkdir -p cbt_android/app/src/main/java/id/sch/smanjenggawah/cbt
+          mkdir -p cbt_android/app/src/main/res/mipmap-mdpi \
+                   cbt_android/app/src/main/res/mipmap-hdpi \
+                   cbt_android/app/src/main/res/mipmap-xhdpi \
+                   cbt_android/app/src/main/res/mipmap-xxhdpi \
+                   cbt_android/app/src/main/res/mipmap-xxxhdpi
+
+          cat << 'EOF' > cbt_android/settings.gradle
+          pluginManagement {
+              repositories {
+                  google()
+                  mavenCentral()
+                  gradlePluginPortal()
+              }
+          }
+          dependencyResolutionManagement {
+              repositoriesMode.set(RepositoriesMode.FAIL_ON_PROJECT_REPOS)
+              repositories {
+                  google()
+                  mavenCentral()
+              }
+          }
+          rootProject.name = "CBT-SMAN-Jenggawah"
+          include ':app'
+          EOF
+
+          cat << 'EOF' > cbt_android/build.gradle
+          plugins {
+              id 'com.android.application' version '8.5.2' apply false
+          }
+          EOF
+
+          cat << 'EOF' > cbt_android/gradle.properties
+          org.gradle.jvmargs=-Xmx2048m -Dfile.encoding=UTF-8
+          android.useAndroidX=true
+          android.nonTransitiveRClass=true
+          EOF
+
+          cat << 'EOF' > cbt_android/app/build.gradle
+          plugins {
+              id 'com.android.application'
+          }
+
+          android {
+              namespace 'id.sch.smanjenggawah.cbt'
+              compileSdk 34
+
+              defaultConfig {
+                  applicationId "id.sch.smanjenggawah.cbt"
+                  minSdk 24
+                  targetSdk 34
+                  versionCode 1
+                  versionName "1.0"
+              }
+
+              signingConfigs {
+                  release {
+                      storeFile file("release.jks")
+                      storePassword "smanjenggawah2026"
+                      keyAlias "cbt_smanj"
+                      keyPassword "smanjenggawah2026"
+                  }
+              }
+
+              buildTypes {
+                  release {
+                      minifyEnabled false
+                      signingConfig signingConfigs.release
+                  }
+              }
+
+              compileOptions {
+                  sourceCompatibility JavaVersion.VERSION_17
+                  targetCompatibility JavaVersion.VERSION_17
+              }
+
+              lint {
+                  checkReleaseBuilds false
+                  abortOnError false
+              }
+          }
+
+          dependencies {
+              implementation 'androidx.appcompat:appcompat:1.7.0'
+          }
+          EOF
+
+          cat << 'EOF' > cbt_android/app/src/main/AndroidManifest.xml
+          <?xml version="1.0" encoding="utf-8"?>
+          <manifest xmlns:android="http://schemas.android.com/apk/res/android">
+
+              <uses-permission android:name="android.permission.INTERNET" />
+              <uses-permission android:name="android.permission.ACCESS_NETWORK_STATE" />
+
+              <application
+                  android:allowBackup="false"
+                  android:icon="@mipmap/ic_launcher"
+                  android:roundIcon="@mipmap/ic_launcher_round"
+                  android:label="CBT SMAN Jenggawah"
+                  android:resizeableActivity="false"
+                  android:supportsRtl="true"
+                  android:theme="@style/Theme.AppCompat.Light.NoActionBar"
+                  android:usesCleartextTraffic="false">
+
+                  <activity
+                      android:name=".MainActivity"
+                      android:exported="true"
+                      android:resizeableActivity="false"
+                      android:screenOrientation="portrait"
+                      android:configChanges="orientation|screenSize|keyboardHidden|smallestScreenSize|screenLayout"
+                      android:launchMode="singleTask">
+                      <intent-filter>
+                          <action android:name="android.intent.action.MAIN" />
+                          <category android:name="android.intent.category.LAUNCHER" />
+                      </intent-filter>
+                  </activity>
+              </application>
+          </manifest>
+          EOF
+
+          cat << 'EOF' > cbt_android/app/src/main/java/id/sch/smanjenggawah/cbt/MainActivity.java
+          package id.sch.smanjenggawah.cbt;
+
+          import android.annotation.SuppressLint;
+          import android.app.AlertDialog;
+          import android.graphics.Color;
+          import android.net.Uri;
+          import android.os.Bundle;
+          import android.view.Gravity;
+          import android.view.View;
+          import android.view.WindowManager;
+          import android.webkit.CookieManager;
+          import android.webkit.WebChromeClient;
+          import android.webkit.WebResourceError;
+          import android.webkit.WebResourceRequest;
+          import android.webkit.WebSettings;
+          import android.webkit.WebView;
+          import android.webkit.WebViewClient;
+          import android.widget.Button;
+          import android.widget.FrameLayout;
+          import android.widget.LinearLayout;
+          import android.widget.ProgressBar;
+          import android.widget.TextView;
+          import android.widget.Toast;
+
+          import androidx.activity.OnBackPressedCallback;
+          import androidx.appcompat.app.AppCompatActivity;
+          import androidx.core.view.WindowInsetsCompat;
+          import androidx.core.view.WindowInsetsControllerCompat;
+
+          public class MainActivity extends AppCompatActivity {
+
+              private static final String CBT_URL = "https://smanjenggawah.github.io/cbt/";
+
+              private WebView webView;
+              private ProgressBar progressBar;
+              private LinearLayout errorOverlay;
+              private LinearLayout splitBlockOverlay;
+
+              @SuppressLint("SetJavaScriptEnabled")
+              @Override
+              protected void onCreate(Bundle savedInstanceState) {
+                  super.onCreate(savedInstanceState);
+
+                  getWindow().setFlags(
+                          WindowManager.LayoutParams.FLAG_SECURE,
+                          WindowManager.LayoutParams.FLAG_SECURE
+                  );
+                  getWindow().addFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON);
+
+                  FrameLayout root = new FrameLayout(this);
+                  root.setBackgroundColor(Color.parseColor("#1e3a8a"));
+
+                  webView = new WebView(this);
+                  webView.setLayoutParams(new FrameLayout.LayoutParams(
+                          FrameLayout.LayoutParams.MATCH_PARENT,
+                          FrameLayout.LayoutParams.MATCH_PARENT
+                  ));
+
+                  WebSettings settings = webView.getSettings();
+                  settings.setJavaScriptEnabled(true);
+                  settings.setDomStorageEnabled(true);
+                  settings.setDatabaseEnabled(true);
+                  settings.setSupportMultipleWindows(false);
+                  settings.setJavaScriptCanOpenWindowsAutomatically(false);
+                  settings.setAllowFileAccess(false);
+                  settings.setMixedContentMode(WebSettings.MIXED_CONTENT_COMPATIBILITY_MODE);
+                  settings.setLoadWithOverviewMode(true);
+                  settings.setUseWideViewPort(true);
+                  settings.setUserAgentString(settings.getUserAgentString().replace("; wv", ""));
+
+                  CookieManager cookieManager = CookieManager.getInstance();
+                  cookieManager.setAcceptCookie(true);
+                  cookieManager.setAcceptThirdPartyCookies(webView, true);
+
+                  webView.setOnLongClickListener(v -> true);
+                  webView.setLongClickable(false);
+
+                  progressBar = new ProgressBar(this, null, android.R.attr.progressBarStyleHorizontal);
+                  progressBar.setMax(100);
+                  FrameLayout.LayoutParams pbParams = new FrameLayout.LayoutParams(
+                          FrameLayout.LayoutParams.MATCH_PARENT, 10
+                  );
+                  pbParams.gravity = Gravity.TOP;
+                  progressBar.setLayoutParams(pbParams);
+
+                  errorOverlay = createErrorOverlay();
+                  errorOverlay.setVisibility(View.GONE);
+
+                  splitBlockOverlay = createSplitBlockOverlay();
+                  splitBlockOverlay.setVisibility(View.GONE);
+
+                  webView.setWebViewClient(new WebViewClient() {
+                      @Override
+                      public boolean shouldOverrideUrlLoading(WebView view, WebResourceRequest request) {
+                          String url = request.getUrl().toString();
+                          if (isAllowedUrl(url)) {
+                              return false;
+                          }
+                          Toast.makeText(MainActivity.this, "Akses halaman luar diblokir oleh CBT!", Toast.LENGTH_SHORT).show();
+                          return true;
+                      }
+
+                      @Override
+                      public void onPageFinished(WebView view, String url) {
+                          progressBar.setVisibility(View.GONE);
+                      }
+
+                      @Override
+                      public void onReceivedError(WebView view, WebResourceRequest request, WebResourceError error) {
+                          if (request.isForMainFrame()) {
+                              errorOverlay.setVisibility(View.VISIBLE);
+                          }
+                      }
+                  });
+
+                  webView.setWebChromeClient(new WebChromeClient() {
+                      @Override
+                      public void onProgressChanged(WebView view, int newProgress) {
+                          if (newProgress < 100) {
+                              progressBar.setVisibility(View.VISIBLE);
+                              progressBar.setProgress(newProgress);
+                          } else {
+                              progressBar.setVisibility(View.GONE);
+                          }
+                      }
+                  });
+
+                  root.addView(webView);
+                  root.addView(progressBar);
+                  root.addView(errorOverlay);
+                  root.addView(splitBlockOverlay);
+                  setContentView(root);
+
+                  enableImmersiveMode();
+                  checkMultiWindow();
+                  addOnMultiWindowModeChangedListener(info -> checkMultiWindow());
+
+                  getOnBackPressedDispatcher().addCallback(this, new OnBackPressedCallback(true) {
+                      @Override
+                      public void handleOnBackPressed() {
+                          new AlertDialog.Builder(MainActivity.this)
+                                  .setTitle("Keluar Aplikasi CBT?")
+                                  .setMessage("Jika ujian sedang berlangsung, keluar dari aplikasi akan terhitung sebagai pelanggaran dan dapat mengunci lembar ujian.")
+                                  .setPositiveButton("Ya, Keluar", (d, w) -> finish())
+                                  .setNegativeButton("Batal", null)
+                                  .show();
+                      }
+                  });
+
+                  webView.loadUrl(CBT_URL);
+              }
+
+              private boolean isAllowedUrl(String url) {
+                  if (url == null || url.equals("about:blank")) return true;
+                  Uri uri = Uri.parse(url);
+                  String host = uri.getHost();
+                  if (host == null) return false;
+                  host = host.toLowerCase();
+                  return host.equals("smanjenggawah.github.io")
+                          || host.equals("script.google.com")
+                          || host.equals("docs.google.com")
+                          || host.equals("accounts.google.com")
+                          || host.endsWith(".googleusercontent.com");
+              }
+
+              private LinearLayout createErrorOverlay() {
+                  LinearLayout layout = new LinearLayout(this);
+                  layout.setOrientation(LinearLayout.VERTICAL);
+                  layout.setGravity(Gravity.CENTER);
+                  layout.setBackgroundColor(Color.parseColor("#0f172a"));
+                  layout.setPadding(64, 64, 64, 64);
+
+                  TextView title = new TextView(this);
+                  title.setText("Koneksi Internet Terputus");
+                  title.setTextColor(Color.WHITE);
+                  title.setTextSize(20);
+                  title.setGravity(Gravity.CENTER);
+
+                  TextView desc = new TextView(this);
+                  desc.setText("Pastikan data seluler atau WiFi sekolah aktif, lalu tekan tombol Muat Ulang.");
+                  desc.setTextColor(Color.parseColor("#cbd5e1"));
+                  desc.setTextSize(14);
+                  desc.setGravity(Gravity.CENTER);
+                  desc.setPadding(0, 20, 0, 40);
+
+                  Button btnRetry = new Button(this);
+                  btnRetry.setText("Muat Ulang CBT");
+                  btnRetry.setBackgroundColor(Color.parseColor("#2563eb"));
+                  btnRetry.setTextColor(Color.WHITE);
+                  btnRetry.setPadding(48, 24, 48, 24);
+                  btnRetry.setOnClickListener(v -> {
+                      errorOverlay.setVisibility(View.GONE);
+                      webView.loadUrl(CBT_URL);
+                  });
+
+                  layout.addView(title);
+                  layout.addView(desc);
+                  layout.addView(btnRetry);
+                  return layout;
+              }
+
+              private LinearLayout createSplitBlockOverlay() {
+                  LinearLayout layout = new LinearLayout(this);
+                  layout.setOrientation(LinearLayout.VERTICAL);
+                  layout.setGravity(Gravity.CENTER);
+                  layout.setBackgroundColor(Color.parseColor("#991b1b"));
+                  layout.setPadding(64, 64, 64, 64);
+
+                  TextView title = new TextView(this);
+                  title.setText("MODE LAYAR BELAH DILARANG!");
+                  title.setTextColor(Color.WHITE);
+                  title.setTextSize(20);
+                  title.setGravity(Gravity.CENTER);
+
+                  TextView desc = new TextView(this);
+                  desc.setText("Kembalikan aplikasi CBT SMAN Jenggawah ke mode layar penuh (tutup split-screen / jendela mengambang) untuk melanjutkan.");
+                  desc.setTextColor(Color.parseColor("#fee2e2"));
+                  desc.setTextSize(14);
+                  desc.setGravity(Gravity.CENTER);
+                  desc.setPadding(0, 24, 0, 0);
+
+                  layout.addView(title);
+                  layout.addView(desc);
+                  return layout;
+              }
+
+              private void enableImmersiveMode() {
+                  WindowInsetsControllerCompat controller =
+                          new WindowInsetsControllerCompat(getWindow(), getWindow().getDecorView());
+                  controller.setSystemBarsBehavior(
+                          WindowInsetsControllerCompat.BEHAVIOR_SHOW_TRANSIENT_BARS_BY_SWIPE
+                  );
+                  controller.hide(WindowInsetsCompat.Type.systemBars());
+              }
+
+              private void checkMultiWindow() {
+                  boolean blocked = isInMultiWindowMode();
+                  splitBlockOverlay.setVisibility(blocked ? View.VISIBLE : View.GONE);
+              }
+
+              @Override
+              public void onWindowFocusChanged(boolean hasFocus) {
+                  super.onWindowFocusChanged(hasFocus);
+                  if (hasFocus) {
+                      enableImmersiveMode();
+                      checkMultiWindow();
+                  }
+              }
+
+              @Override
+              protected void onResume() {
+                  super.onResume();
+                  enableImmersiveMode();
+                  checkMultiWindow();
+              }
+          }
+          EOF
+
+      - name: Unduh & Pasang Logo SMAN Jenggawah
+        run: |
           if ! command -v convert >/dev/null 2>&1; then
             sudo apt-get update && sudo apt-get install -y imagemagick
           fi
+          curl -L -f "https://smanjenggawah.github.io/cbt/icon.png" -o /tmp/icon_raw \
+            || curl -L -f "https://lh3.googleusercontent.com/d/11A7lZIc1X8TANSC4l8vfTpWABga3jeMW" -o /tmp/icon_raw \
+            || convert -size 192x192 xc:#1e3a8a PNG32:/tmp/icon_raw
           convert /tmp/icon_raw -resize 192x192 -background none -gravity center -extent 192x192 PNG32:/tmp/icon.png
           for dir in mipmap-mdpi mipmap-hdpi mipmap-xhdpi mipmap-xxhdpi mipmap-xxxhdpi; do
-            cp /tmp/icon.png "app/src/main/res/$dir/ic_launcher.png"
-            cp /tmp/icon.png "app/src/main/res/$dir/ic_launcher_round.png"
+            cp /tmp/icon.png "cbt_android/app/src/main/res/$dir/ic_launcher.png"
+            cp /tmp/icon.png "cbt_android/app/src/main/res/$dir/ic_launcher_round.png"
           done
 
       - name: Buat Signing Keystore Otomatis
         run: |
+          rm -f cbt_android/app/release.jks
           keytool -genkey -v \
-            -keystore app/release.jks \
+            -keystore cbt_android/app/release.jks \
             -keyalg RSA -keysize 2048 -validity 10000 \
             -alias cbt_smanj \
             -storepass smanjenggawah2026 \
             -keypass smanjenggawah2026 \
             -dname "CN=SMAN Jenggawah, OU=CBT, O=SMAN Jenggawah, L=Jember, S=Jawa Timur, C=ID"
+
+      - name: Setujui Lisensi Android SDK
+        run: |
+          if [ -n "$ANDROID_HOME" ] && [ -x "$ANDROID_HOME/cmdline-tools/latest/bin/sdkmanager" ]; then
+            yes | "$ANDROID_HOME/cmdline-tools/latest/bin/sdkmanager" --licenses >/dev/null 2>&1 || true
+          fi
 
       - name: Siapkan Gradle 8.7
         uses: gradle/actions/setup-gradle@v4
@@ -48,10 +435,11 @@ jobs:
           gradle-version: '8.7'
 
       - name: Build File APK Release
-        run: gradle assembleRelease
+        working-directory: cbt_android
+        run: gradle assembleRelease --no-daemon
 
       - name: Unggah Hasil APK (Siap Unduh)
         uses: actions/upload-artifact@v4
         with:
           name: CBT-SMAN-Jenggawah-APK
-          path: app/build/outputs/apk/release/app-release.apk
+          path: cbt_android/app/build/outputs/apk/release/app-release.apk
