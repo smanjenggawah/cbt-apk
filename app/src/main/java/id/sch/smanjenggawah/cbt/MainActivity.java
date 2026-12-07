@@ -1,11 +1,16 @@
 package id.sch.smanjenggawah.cbt;
 
 import android.annotation.SuppressLint;
+import android.app.ActivityManager;
 import android.app.AlertDialog;
+import android.content.Context;
 import android.content.res.Configuration;
 import android.graphics.Color;
 import android.net.Uri;
+import android.os.Build;
 import android.os.Bundle;
+import android.os.Handler;
+import android.os.Looper;
 import android.view.Gravity;
 import android.view.View;
 import android.view.WindowManager;
@@ -36,24 +41,33 @@ public class MainActivity extends AppCompatActivity {
     private ProgressBar progressBar;
     private LinearLayout errorOverlay;
     private LinearLayout splitBlockOverlay;
+    private LinearLayout focusBlockOverlay;
+
+    private final Handler mainHandler = new Handler(Looper.getMainLooper());
+    private boolean isInternalDialogOpen = false;
+    private boolean hasRequestedPin = false;
 
     @SuppressLint("SetJavaScriptEnabled")
     @Override
     protected void onCreate(Bundle savedInstanceState) {
         super.onCreate(savedInstanceState);
 
-        // 1. Blokir Screenshot, Rekam Layar, dan Pratinjau Recent Apps
+        // 1. Blokir Screenshot, Rekam Layar, & Pratinjau Recent Apps
         getWindow().setFlags(
                 WindowManager.LayoutParams.FLAG_SECURE,
                 WindowManager.LayoutParams.FLAG_SECURE
         );
-        // Jaga layar tetap menyala saat ujian
         getWindow().addFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON);
+
+        // 2. Blokir & Sembunyikan Floating Apps / Overlay Pihak Ketiga (Android 12+)
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.S) {
+            getWindow().setHideOverlayWindows(true);
+        }
 
         FrameLayout root = new FrameLayout(this);
         root.setBackgroundColor(Color.parseColor("#1e3a8a"));
 
-        // 2. WebView Utama
+        // 3. WebView Utama
         webView = new WebView(this);
         webView.setLayoutParams(new FrameLayout.LayoutParams(
                 FrameLayout.LayoutParams.MATCH_PARENT,
@@ -72,16 +86,14 @@ public class MainActivity extends AppCompatActivity {
         settings.setUseWideViewPort(true);
         settings.setUserAgentString(settings.getUserAgentString().replace("; wv", ""));
 
-        // Aktifkan Cookie pihak ketiga (wajib untuk Google Apps Script & Embed Google Form)
         CookieManager cookieManager = CookieManager.getInstance();
         cookieManager.setAcceptCookie(true);
         cookieManager.setAcceptThirdPartyCookies(webView, true);
 
-        // Nonaktifkan klik tahan (copy-paste) pada level WebView
         webView.setOnLongClickListener(v -> true);
         webView.setLongClickable(false);
 
-        // 3. Progress Bar Loading Tipis di Atas
+        // 4. Progress Bar Loading
         progressBar = new ProgressBar(this, null, android.R.attr.progressBarStyleHorizontal);
         progressBar.setMax(100);
         FrameLayout.LayoutParams pbParams = new FrameLayout.LayoutParams(
@@ -90,13 +102,21 @@ public class MainActivity extends AppCompatActivity {
         pbParams.gravity = Gravity.TOP;
         progressBar.setLayoutParams(pbParams);
 
-        // 4. Overlay Error Koneksi
+        // 5. Overlay Error, Split-Screen, & Floating App / Fokus Hilang
         errorOverlay = createErrorOverlay();
         errorOverlay.setVisibility(View.GONE);
 
-        // 5. Overlay Pemblokir Split-Screen / Jendela Mengambang
-        splitBlockOverlay = createSplitBlockOverlay();
+        splitBlockOverlay = createBlockOverlay(
+                "MODE LAYAR BELAH DILARANG!",
+                "Kembalikan aplikasi CBT SMAN Jenggawah ke mode layar penuh (tutup split-screen) untuk melanjutkan."
+        );
         splitBlockOverlay.setVisibility(View.GONE);
+
+        focusBlockOverlay = createBlockOverlay(
+                "APLIKASI MENGAMBANG TERDETEKSI!",
+                "Tutup jendela mengambang (floating app / pop-up / notifikasi) dan ketuk layar CBT untuk melanjutkan ujian."
+        );
+        focusBlockOverlay.setVisibility(View.GONE);
 
         webView.setWebViewClient(new WebViewClient() {
             @Override
@@ -138,25 +158,59 @@ public class MainActivity extends AppCompatActivity {
         root.addView(progressBar);
         root.addView(errorOverlay);
         root.addView(splitBlockOverlay);
+        root.addView(focusBlockOverlay);
         setContentView(root);
 
         enableImmersiveMode();
         checkMultiWindow();
 
-        // 6. Cegah keluar tidak sengaja lewat tombol Back
+        // 6. Konfirmasi Tombol Kembali (Back)
         getOnBackPressedDispatcher().addCallback(this, new OnBackPressedCallback(true) {
             @Override
             public void handleOnBackPressed() {
-                new AlertDialog.Builder(MainActivity.this)
+                isInternalDialogOpen = true;
+                AlertDialog dialog = new AlertDialog.Builder(MainActivity.this)
                         .setTitle("Keluar Aplikasi CBT?")
                         .setMessage("Jika ujian sedang berlangsung, keluar dari aplikasi akan terhitung sebagai pelanggaran dan dapat mengunci lembar ujian.")
-                        .setPositiveButton("Ya, Keluar", (d, w) -> finish())
+                        .setPositiveButton("Ya, Keluar", (d, w) -> {
+                            keluarAman();
+                        })
                         .setNegativeButton("Batal", null)
-                        .show();
+                        .create();
+                dialog.setOnDismissListener(d -> {
+                    isInternalDialogOpen = false;
+                    enableImmersiveMode();
+                });
+                dialog.show();
             }
         });
 
         webView.loadUrl(CBT_URL);
+
+        // 7. Aktifkan Screen Pinning (Sematkan Layar) setelah jendela siap
+        mainHandler.postDelayed(this::cobaAktifkanScreenPinning, 900);
+    }
+
+    private void cobaAktifkanScreenPinning() {
+        if (hasRequestedPin || isFinishing()) return;
+        hasRequestedPin = true;
+        try {
+            ActivityManager am = (ActivityManager) getSystemService(Context.ACTIVITY_SERVICE);
+            if (am != null && am.getLockTaskModeState() == ActivityManager.LOCK_TASK_MODE_NONE) {
+                isInternalDialogOpen = true;
+                startLockTask();
+                mainHandler.postDelayed(() -> isInternalDialogOpen = false, 2000);
+            }
+        } catch (Exception ignored) {
+            isInternalDialogOpen = false;
+        }
+    }
+
+    private void keluarAman() {
+        try {
+            stopLockTask();
+        } catch (Exception ignored) {}
+        finish();
     }
 
     private boolean isAllowedUrl(String url) {
@@ -208,21 +262,23 @@ public class MainActivity extends AppCompatActivity {
         return layout;
     }
 
-    private LinearLayout createSplitBlockOverlay() {
+    private LinearLayout createBlockOverlay(String titleText, String descText) {
         LinearLayout layout = new LinearLayout(this);
         layout.setOrientation(LinearLayout.VERTICAL);
         layout.setGravity(Gravity.CENTER);
         layout.setBackgroundColor(Color.parseColor("#991b1b"));
         layout.setPadding(64, 64, 64, 64);
+        layout.setClickable(true);
+        layout.setFocusable(true);
 
         TextView title = new TextView(this);
-        title.setText("MODE LAYAR BELAH DILARANG!");
+        title.setText(titleText);
         title.setTextColor(Color.WHITE);
         title.setTextSize(20);
         title.setGravity(Gravity.CENTER);
 
         TextView desc = new TextView(this);
-        desc.setText("Kembalikan aplikasi CBT SMAN Jenggawah ke mode layar penuh (tutup split-screen / jendela mengambang) untuk melanjutkan.");
+        desc.setText(descText);
         desc.setTextColor(Color.parseColor("#fee2e2"));
         desc.setTextSize(14);
         desc.setGravity(Gravity.CENTER);
@@ -257,14 +313,19 @@ public class MainActivity extends AppCompatActivity {
     public void onWindowFocusChanged(boolean hasFocus) {
         super.onWindowFocusChanged(hasFocus);
         if (hasFocus) {
+            focusBlockOverlay.setVisibility(View.GONE);
             enableImmersiveMode();
             checkMultiWindow();
+        } else if (!isInternalDialogOpen) {
+            // Langsung tutup layar soal saat floating app / panel notifikasi mengambil fokus
+            focusBlockOverlay.setVisibility(View.VISIBLE);
         }
     }
 
     @Override
     protected void onResume() {
         super.onResume();
+        focusBlockOverlay.setVisibility(View.GONE);
         enableImmersiveMode();
         checkMultiWindow();
     }
