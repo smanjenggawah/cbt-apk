@@ -16,7 +16,7 @@ jobs:
           distribution: 'temurin'
           java-version: '17'
 
-      - name: Buat Proyek Android Bersih Otomatis
+      - name: Buat Proyek Android Bersih Otomatis (v1.1)
         run: |
           rm -rf cbt_android
           mkdir -p cbt_android/app/src/main/java/id/sch/smanjenggawah/cbt
@@ -70,8 +70,8 @@ jobs:
                   applicationId "id.sch.smanjenggawah.cbt"
                   minSdk 24
                   targetSdk 34
-                  versionCode 1
-                  versionName "1.0"
+                  versionCode 2
+                  versionName "1.1"
               }
 
               signingConfigs {
@@ -102,7 +102,6 @@ jobs:
           }
 
           dependencies {
-              implementation platform('org.jetbrains.kotlin:kotlin-bom:1.8.22')
               implementation 'androidx.appcompat:appcompat:1.7.0'
           }
           EOF
@@ -113,6 +112,7 @@ jobs:
 
               <uses-permission android:name="android.permission.INTERNET" />
               <uses-permission android:name="android.permission.ACCESS_NETWORK_STATE" />
+              <uses-permission android:name="android.permission.HIDE_OVERLAY_WINDOWS" />
 
               <application
                   android:allowBackup="false"
@@ -144,10 +144,15 @@ jobs:
           package id.sch.smanjenggawah.cbt;
 
           import android.annotation.SuppressLint;
+          import android.app.ActivityManager;
           import android.app.AlertDialog;
+          import android.content.Context;
           import android.graphics.Color;
           import android.net.Uri;
+          import android.os.Build;
           import android.os.Bundle;
+          import android.os.Handler;
+          import android.os.Looper;
           import android.view.Gravity;
           import android.view.View;
           import android.view.WindowManager;
@@ -178,6 +183,11 @@ jobs:
               private ProgressBar progressBar;
               private LinearLayout errorOverlay;
               private LinearLayout splitBlockOverlay;
+              private LinearLayout focusBlockOverlay;
+
+              private final Handler mainHandler = new Handler(Looper.getMainLooper());
+              private boolean isInternalDialogOpen = false;
+              private boolean hasRequestedPin = false;
 
               @SuppressLint("SetJavaScriptEnabled")
               @Override
@@ -189,6 +199,10 @@ jobs:
                           WindowManager.LayoutParams.FLAG_SECURE
                   );
                   getWindow().addFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON);
+
+                  if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.S) {
+                      getWindow().setHideOverlayWindows(true);
+                  }
 
                   FrameLayout root = new FrameLayout(this);
                   root.setBackgroundColor(Color.parseColor("#1e3a8a"));
@@ -229,8 +243,17 @@ jobs:
                   errorOverlay = createErrorOverlay();
                   errorOverlay.setVisibility(View.GONE);
 
-                  splitBlockOverlay = createSplitBlockOverlay();
+                  splitBlockOverlay = createBlockOverlay(
+                          "MODE LAYAR BELAH DILARANG!",
+                          "Kembalikan aplikasi CBT SMAN Jenggawah ke mode layar penuh (tutup split-screen) untuk melanjutkan."
+                  );
                   splitBlockOverlay.setVisibility(View.GONE);
+
+                  focusBlockOverlay = createBlockOverlay(
+                          "APLIKASI MENGAMBANG TERDETEKSI!",
+                          "Tutup jendela mengambang (floating app / pop-up / notifikasi) dan ketuk layar CBT untuk melanjutkan ujian."
+                  );
+                  focusBlockOverlay.setVisibility(View.GONE);
 
                   webView.setWebViewClient(new WebViewClient() {
                       @Override
@@ -272,6 +295,7 @@ jobs:
                   root.addView(progressBar);
                   root.addView(errorOverlay);
                   root.addView(splitBlockOverlay);
+                  root.addView(focusBlockOverlay);
                   setContentView(root);
 
                   enableImmersiveMode();
@@ -281,16 +305,45 @@ jobs:
                   getOnBackPressedDispatcher().addCallback(this, new OnBackPressedCallback(true) {
                       @Override
                       public void handleOnBackPressed() {
-                          new AlertDialog.Builder(MainActivity.this)
+                          isInternalDialogOpen = true;
+                          AlertDialog dialog = new AlertDialog.Builder(MainActivity.this)
                                   .setTitle("Keluar Aplikasi CBT?")
                                   .setMessage("Jika ujian sedang berlangsung, keluar dari aplikasi akan terhitung sebagai pelanggaran dan dapat mengunci lembar ujian.")
-                                  .setPositiveButton("Ya, Keluar", (d, w) -> finish())
+                                  .setPositiveButton("Ya, Keluar", (d, w) -> keluarAman())
                                   .setNegativeButton("Batal", null)
-                                  .show();
+                                  .create();
+                          dialog.setOnDismissListener(d -> {
+                              isInternalDialogOpen = false;
+                              enableImmersiveMode();
+                          });
+                          dialog.show();
                       }
                   });
 
                   webView.loadUrl(CBT_URL);
+                  mainHandler.postDelayed(this::cobaAktifkanScreenPinning, 900);
+              }
+
+              private void cobaAktifkanScreenPinning() {
+                  if (hasRequestedPin || isFinishing()) return;
+                  hasRequestedPin = true;
+                  try {
+                      ActivityManager am = (ActivityManager) getSystemService(Context.ACTIVITY_SERVICE);
+                      if (am != null && am.getLockTaskModeState() == ActivityManager.LOCK_TASK_MODE_NONE) {
+                          isInternalDialogOpen = true;
+                          startLockTask();
+                          mainHandler.postDelayed(() -> isInternalDialogOpen = false, 2000);
+                      }
+                  } catch (Exception ignored) {
+                      isInternalDialogOpen = false;
+                  }
+              }
+
+              private void keluarAman() {
+                  try {
+                      stopLockTask();
+                  } catch (Exception ignored) {}
+                  finish();
               }
 
               private boolean isAllowedUrl(String url) {
@@ -342,21 +395,23 @@ jobs:
                   return layout;
               }
 
-              private LinearLayout createSplitBlockOverlay() {
+              private LinearLayout createBlockOverlay(String titleText, String descText) {
                   LinearLayout layout = new LinearLayout(this);
                   layout.setOrientation(LinearLayout.VERTICAL);
                   layout.setGravity(Gravity.CENTER);
                   layout.setBackgroundColor(Color.parseColor("#991b1b"));
                   layout.setPadding(64, 64, 64, 64);
+                  layout.setClickable(true);
+                  layout.setFocusable(true);
 
                   TextView title = new TextView(this);
-                  title.setText("MODE LAYAR BELAH DILARANG!");
+                  title.setText(titleText);
                   title.setTextColor(Color.WHITE);
                   title.setTextSize(20);
                   title.setGravity(Gravity.CENTER);
 
                   TextView desc = new TextView(this);
-                  desc.setText("Kembalikan aplikasi CBT SMAN Jenggawah ke mode layar penuh (tutup split-screen / jendela mengambang) untuk melanjutkan.");
+                  desc.setText(descText);
                   desc.setTextColor(Color.parseColor("#fee2e2"));
                   desc.setTextSize(14);
                   desc.setGravity(Gravity.CENTER);
@@ -385,14 +440,18 @@ jobs:
               public void onWindowFocusChanged(boolean hasFocus) {
                   super.onWindowFocusChanged(hasFocus);
                   if (hasFocus) {
+                      focusBlockOverlay.setVisibility(View.GONE);
                       enableImmersiveMode();
                       checkMultiWindow();
+                  } else if (!isInternalDialogOpen) {
+                      focusBlockOverlay.setVisibility(View.VISIBLE);
                   }
               }
 
               @Override
               protected void onResume() {
                   super.onResume();
+                  focusBlockOverlay.setVisibility(View.GONE);
                   enableImmersiveMode();
                   checkMultiWindow();
               }
@@ -442,5 +501,5 @@ jobs:
       - name: Unggah Hasil APK (Siap Unduh)
         uses: actions/upload-artifact@v4
         with:
-          name: CBT-SMAN-Jenggawah-APK
+          name: CBT-SMAN-Jenggawah-APK-v1.1
           path: cbt_android/app/build/outputs/apk/release/app-release.apk
